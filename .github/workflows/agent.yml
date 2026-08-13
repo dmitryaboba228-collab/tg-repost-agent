@@ -1,0 +1,71 @@
+name: tg-repost-agent
+
+on:
+  schedule:
+    # Каждые 30 минут. Реже — дешевле по минутам, чаще — быстрее реакция на посты.
+    # Время в UTC. GitHub нередко запускает расписание с опозданием на 10-20 минут.
+    - cron: "*/30 * * * *"
+  workflow_dispatch: # кнопка ручного запуска на вкладке Actions
+
+# Два прогона одновременно приведут к дублям в канале
+concurrency:
+  group: agent
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # База с историей публикаций и отпечатками постов. Без неё каждый запуск
+      # начинал бы с чистого листа. Ключ уникальный (кэш нельзя перезаписать),
+      # restore-keys подтягивает самый свежий предыдущий.
+      - name: Восстановить состояние
+        uses: actions/cache/restore@v4
+        with:
+          path: state.db
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Прогон
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          # В открытом репозитории логи прогонов видны всем, поэтому каналы лежат
+          # в секретах: GitHub маскирует их значения, если они где-то всплывут.
+          SOURCE_CHANNELS: ${{ secrets.SOURCE_CHANNELS }}
+          TARGET_CHANNEL: ${{ secrets.TARGET_CHANNEL }}
+          # Не писать в лог названия каналов, id постов и тексты.
+          QUIET_LOG: "1"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          DEDUP_EMBED_MODEL: ${{ vars.DEDUP_EMBED_MODEL }}
+          # Окно чуть больше интервала расписания — с запасом на опоздания GitHub.
+          POLL_LOOKBACK: "90"
+          POLL_MAX_POSTS: "10"
+          # Пока не убедишься в качестве постов, держи здесь 1: агент всё обработает
+          # и покажет результат в логе, но в канал ничего не отправит.
+          DRY_RUN: ${{ vars.DRY_RUN }}
+        run: python run_web.py
+
+      - name: Сохранить состояние
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state.db
+          key: state-${{ github.run_id }}
+
+      # Артефакт с логом в открытом репозитории скачает кто угодно, поэтому его нет.
+      # Всё нужное видно прямо в выводе шага «Прогон» — с учётом QUIET_LOG.
+      # Если репозиторий приватный и хочется полный лог с текстами постов:
+      # убери QUIET_LOG выше и верни сюда шаг actions/upload-artifact с agent.log.
