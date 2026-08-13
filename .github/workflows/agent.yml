@@ -50,6 +50,12 @@ jobs:
           OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           DEDUP_EMBED_MODEL: ${{ vars.DEDUP_EMBED_MODEL }}
+          # Порог зависит от модели эмбеддингов: с дефолтным 0.86 повторы не ловятся.
+          DEDUP_THRESHOLD: ${{ vars.DEDUP_THRESHOLD }}
+          # Оформление поста — те же значения, что и локально в .env.
+          OWN_HASHTAG: ${{ vars.OWN_HASHTAG }}
+          KEEP_LINKS: ${{ vars.KEEP_LINKS }}
+          ATTRIBUTION: ${{ vars.ATTRIBUTION }}
           # Окно кратно больше интервала расписания: пропущенный прогон тогда
           # не теряет посты, а повторы отсекаются базой и проверкой на дубли.
           POLL_LOOKBACK: "240"
