@@ -85,6 +85,8 @@ pipeline.rewrite = fake_rewrite
 
 # настоящие функции работы с базой — нужны отдельным тестом ниже
 real_seen, real_mark = state.seen, state.mark
+real_save_vector, real_forget_vector = state.save_vector, state.forget_vector
+real_recent_vectors = state.recent_vectors
 
 # state держим в памяти
 _seen: set = set()
@@ -388,7 +390,12 @@ async def run() -> None:
     assert real_seen(-1, 78), "опубликованный должен считаться обработанным"
     real_mark(-1, [79], "duplicate")
     assert real_seen(-1, 79), "повтор не надо обрабатывать заново"
-    print("25 повтор после сбоя публикации: ok")
+    real_save_vector("s-1:77", [0.1, 0.2], "текст сбойного поста")
+    assert [r for r in real_recent_vectors(0) if r[0] == "s-1:77"], "отпечаток не сохранился"
+    real_forget_vector("s-1:77")
+    assert not [r for r in real_recent_vectors(0) if r[0] == "s-1:77"], \
+        "отпечаток сбойного поста остался — повтор отсечётся как дубль"
+    print("25 повтор после сбоя публикации: ok (запись и отпечаток сняты)")
 
     print("\nвсе проверки пройдены")
 

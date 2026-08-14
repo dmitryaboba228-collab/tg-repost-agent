@@ -186,6 +186,8 @@ async def run() -> None:
             except Exception as e:
                 log.error("%s опубликовать не удалось: %s", tag(post), e)
                 state.mark(chat_key, [post.id], "error")
+                # снимаем отпечаток, иначе при повторе пост сочтётся собственным дублем
+                state.forget_vector(f"s{chat_key}:{post.id}")
                 continue
 
             published += 1

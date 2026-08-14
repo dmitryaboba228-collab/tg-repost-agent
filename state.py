@@ -87,6 +87,16 @@ def recent_vectors(since_ts: float) -> list[tuple[str, str, list[float]]]:
     return [(key, preview or "", list(array("f", blob))) for key, preview, blob in rows]
 
 
+def forget_vector(key: str) -> None:
+    """Убирает отпечаток поста.
+
+    Нужно, когда публикация сорвалась: отпечаток снимается заранее, до отправки,
+    и без этого сбойный пост при повторе будет отброшен как собственный дубль.
+    """
+    _db().execute("DELETE FROM vectors WHERE key = ?", (key,))
+    _db().commit()
+
+
 def purge_vectors(before_ts: float) -> int:
     cur = _db().execute("DELETE FROM vectors WHERE ts < ?", (before_ts,))
     _db().commit()
