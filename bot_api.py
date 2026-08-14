@@ -6,6 +6,7 @@
 Медиа отправляются ссылкой: Telegram сам скачивает файл по URL с собственного CDN.
 """
 import asyncio
+import json
 import logging
 import re
 
@@ -101,26 +102,37 @@ async def own_recent_posts(since_ts: float) -> list[tuple[int, str, float]]:
     return posts
 
 
-async def download(url: str) -> bytes | None:
-    """Качает картинку себе, чтобы отправить файлом.
+UPLOAD_LIMIT = 45 * 1024 * 1024  # Bot API не принимает файлы больше 50 МБ
 
-    Отдавать Telegram ссылку на его же CDN (telesco.pe) ненадёжно: превью по таким
-    ссылкам не строится, а sendPhoto по URL срабатывает не всегда. Файл доходит всегда.
+
+async def download(url: str) -> bytes | None:
+    """Качает медиа себе, чтобы отправить файлом.
+
+    Ссылку на CDN Telegram (telesco.pe) он сам скачать не может: sendPhoto и sendVideo
+    по такому URL отвечают «failed to get HTTP URL content». Файл доходит всегда.
     """
     try:
-        async with httpx.AsyncClient(timeout=60, follow_redirects=True) as http:
+        async with httpx.AsyncClient(timeout=120, follow_redirects=True) as http:
             resp = await http.get(url)
             resp.raise_for_status()
+            if len(resp.content) > UPLOAD_LIMIT:
+                log.warning("Медиа больше 45 МБ (%.1f МБ) — отправлю ссылкой",
+                            len(resp.content) / 1024 / 1024)
+                return None
             return resp.content
     except Exception as e:
-        log.warning("Картинку не удалось скачать (%s)", e)
+        log.warning("Медиа не удалось скачать (%s)", e)
         return None
 
 
 async def call_with_files(method: str, files: dict, **params):
     """Как call, но с загрузкой файлов (multipart)."""
     url = API.format(token=BOT_TOKEN, method=method)
-    data = {k: v for k, v in params.items() if v is not None}
+    # в multipart списки и словари передаются JSON-строкой, иначе Telegram их не поймёт
+    data = {
+        k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else v)
+        for k, v in params.items() if v is not None
+    }
 
     async with httpx.AsyncClient(timeout=180) as http:
         for attempt in range(3):
@@ -214,11 +226,12 @@ async def publish(
             field = "photo" if is_photo else "video"
             url = media[0]["media"]
 
-            blob = await download(url) if is_photo else None
+            blob = await download(url)
             if blob:
+                name, mime = ("photo.jpg", "image/jpeg") if is_photo else ("video.mp4", "video/mp4")
                 return await call_with_files(
                     method,
-                    files={field: (f"{field}.jpg", blob, "image/jpeg")},
+                    files={field: (name, blob, mime)},
                     chat_id=chat_id(),
                     caption=caption,
                     parse_mode=parse_mode,
@@ -233,12 +246,31 @@ async def publish(
             )
 
         # альбом: подпись ставится первому элементу
-        group = [dict(item) for item in media[:10]]
+        group, files = [], {}
+        for i, item in enumerate(media[:10]):
+            entry = dict(item)
+            blob = await download(entry["media"])
+            if blob:
+                name = f"file{i}"
+                is_photo = entry["type"] == "photo"
+                files[name] = (
+                    f"{name}.jpg" if is_photo else f"{name}.mp4",
+                    blob,
+                    "image/jpeg" if is_photo else "video/mp4",
+                )
+                entry["media"] = f"attach://{name}"
+            group.append(entry)
         if caption:
             group[0]["caption"] = caption
             if parse_mode:
                 group[0]["parse_mode"] = parse_mode
-        res = await call("sendMediaGroup", chat_id=chat_id(), media=group)
+
+        if files:
+            res = await call_with_files(
+                "sendMediaGroup", files=files, chat_id=chat_id(), media=group
+            )
+        else:
+            res = await call("sendMediaGroup", chat_id=chat_id(), media=group)
         return res[0] if isinstance(res, list) else res
 
     try:

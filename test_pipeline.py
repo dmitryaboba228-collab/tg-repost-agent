@@ -83,6 +83,9 @@ async def fake_rewrite(text, max_chars, retries=3):
 
 pipeline.rewrite = fake_rewrite
 
+# настоящие функции работы с базой — нужны отдельным тестом ниже
+real_seen, real_mark = state.seen, state.mark
+
 # state держим в памяти
 _seen: set = set()
 _marks: list = []
@@ -374,6 +377,18 @@ async def run() -> None:
     assert dup.is_duplicate, f"повтор не пойман по словам: {dup.score}"
     main.guard._embeddings_ok = True
     print("24 защита при сбое эмбеддингов: ok (повтор ловится по словам)")
+
+    # упавшая публикация должна повториться в следующий прогон, а не пропасть.
+    # здесь нужна настоящая база, а не заглушка выше — берём её в памяти
+    state.DB_PATH = ":memory:"
+    state._conn = None
+    real_mark(-1, [77], "error")
+    assert not real_seen(-1, 77), "пост с ошибкой считается обработанным и теряется"
+    real_mark(-1, [78], "published", 5)
+    assert real_seen(-1, 78), "опубликованный должен считаться обработанным"
+    real_mark(-1, [79], "duplicate")
+    assert real_seen(-1, 79), "повтор не надо обрабатывать заново"
+    print("25 повтор после сбоя публикации: ok")
 
     print("\nвсе проверки пройдены")
 

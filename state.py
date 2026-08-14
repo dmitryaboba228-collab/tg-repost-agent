@@ -38,11 +38,17 @@ def _db() -> sqlite3.Connection:
 
 
 def seen(source_chat: int, source_id: int) -> bool:
+    """Обработан ли уже этот пост.
+
+    Записи со статусом error не в счёт: публикация сорвалась по временной причине
+    (сеть, перегрузка Telegram), и следующий прогон должен попробовать снова —
+    иначе пост потерян навсегда.
+    """
     row = _db().execute(
-        "SELECT 1 FROM posted WHERE source_chat = ? AND source_id = ?",
+        "SELECT status FROM posted WHERE source_chat = ? AND source_id = ?",
         (source_chat, source_id),
     ).fetchone()
-    return row is not None
+    return row is not None and row[0] != "error"
 
 
 def mark(source_chat: int, source_ids, status: str, target_id: Optional[int] = None) -> None:
